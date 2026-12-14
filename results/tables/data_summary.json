@@ -1,0 +1,34 @@
+{
+  "MSL": {
+    "channels": 27,
+    "events": 36,
+    "test_steps": 73729,
+    "train_steps": 58317,
+    "length_mismatch": 0,
+    "labels_out_of_bounds": 0,
+    "test_starts_with_train_tail": 6,
+    "channels_with_train_outside_test_range": 14,
+    "mean_anomaly_frac": 0.12022773929225526,
+    "channels_anomaly_frac_over_50pct": 2
+  },
+  "SMAP": {
+    "channels": 54,
+    "events": 68,
+    "test_steps": 435826,
+    "train_steps": 138004,
+    "length_mismatch": 0,
+    "labels_out_of_bounds": 0,
+    "test_starts_with_train_tail": 10,
+    "channels_with_train_outside_test_range": 0,
+    "mean_anomaly_frac": 0.12424615960820302,
+    "channels_anomaly_frac_over_50pct": 0
+  },
+  "event_length_quantiles": {
+    "0.1": 41.0,
+    "0.25": 70.5,
+    "0.33": 101.0,
+    "0.5": 121.0,
+    "0.75": 490.75,
+    "0.9": 2611.7000000000007
+  }
+}

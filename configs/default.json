@@ -1,0 +1,94 @@
+{
+  "data_root": "data/raw",
+  "cal_frac": 0.3,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "detectors": {
+    "random": {},
+    "value_dev": {},
+    "iforest": {
+      "window": 16,
+      "n_estimators": 200
+    },
+    "ridge_ar": {
+      "lags": 32,
+      "alpha": 1.0,
+      "ewma_span": 5
+    },
+    "lstm": {
+      "window": 50,
+      "hidden": 32,
+      "layers": 2,
+      "dropout": 0.2,
+      "lr": 0.002,
+      "batch": 128,
+      "epochs": 15,
+      "patience": 3,
+      "ewma_span": 5,
+      "threads": 2
+    }
+  },
+  "seeded_detectors": [
+    "random",
+    "iforest",
+    "lstm"
+  ],
+  "normalisation": {
+    "window": 500,
+    "min_periods": 50,
+    "skip_cal_warmup": 50,
+    "sigma_floor": 0.01
+  },
+  "merge_gap": 20,
+  "short_len": "auto_p33",
+  "budgets_per_10k": [
+    2,
+    5,
+    10,
+    20,
+    50
+  ],
+  "primary_budget": 10,
+  "policy": {
+    "k": 3,
+    "n": 5,
+    "hi_share": 0.5
+  },
+  "ablations": {
+    "kofn_variants": [
+      [
+        2,
+        3
+      ],
+      [
+        3,
+        5
+      ],
+      [
+        5,
+        10
+      ]
+    ],
+    "hi_shares": [
+      0.25,
+      0.5,
+      0.75
+    ]
+  },
+  "ndt": {
+    "z_min": 2.5,
+    "z_max": 10.0,
+    "z_step": 0.5,
+    "prune_p": 0.13,
+    "window": 2100,
+    "batch": 70
+  },
+  "bootstrap": {
+    "n": 2000,
+    "seed": 12345
+  },
+  "max_alarm_len": 100
+}
