@@ -1,6 +1,8 @@
 # Methodology
 
-**Working title:** *False-Alarm-Budgeted Alarm Policies for Spacecraft Telemetry: Severity-Gated Temporal Confirmation under Label-Free Calibration*
+**Working title:** *Budget-Calibrated Nonparametric Dynamic Thresholding for Spacecraft Telemetry Alarms Under a Label-Free False-Alarm Budget*
+
+> Update (15 Dec): the proposed method is now budget-calibrated NDT (section 5a). The severity-gated rule is kept as a compared policy; it did not beat a static threshold. The paper draft (`paper/main.tex`) is the current version of this methodology.
 
 ## 1. Research question and hypotheses
 
@@ -53,6 +55,14 @@ Seeded detectors (Random, Isolation Forest, LSTM) run with 3 seeds.
    - *NDT with pruning:* Hundman's nonparametric dynamic threshold (z ∈ [2.5, 10], window 2100, batches of 70, p = 0.13) on smoothed raw scores; label- and budget-free, reported as the established reference.
 3. **Alarm events:** alarm points closer than 20 steps are merged into one event, and an event longer than 100 steps counts as one alarm per 100 steps (the operator is re-notified). Without this rule an always-on alarm counted as one event per channel; a first run let a label-tuned *random* detector reach event F0.5 ≈ 0.9 that way.
 4. **Label-free budget calibration:** on the mission's pooled calibration streams, thresholds are scanned downward from the top of a grid (fixed ladder plus upper quantiles of the pooled scores) and the last τ before the alarm rate first exceeds B is kept. A downward scan is used because the alarm count is not monotone in τ. For the proposed policy the budget is split: τ_hi is calibrated alone to B/2, then τ_lo (≤ τ_hi) is the smallest value that keeps the combined rate ≤ B. Budgets B ∈ {2, 5, 10, 20, 50}; B = 10 is primary.
+
+### 5a. Budget-calibrated NDT (proposed)
+
+Hundman et al.'s NDT (batches of 70 steps, window 2100, z from z_min to 10, pruning with minimum percent decrease p) is run on smoothed raw errors. Its strictness is set by one ordered ladder from strict to loose: p from 0.95 down to 0 at z_min = 2.5, then z_min ∈ {2.0, 1.5, 1.0} with p = 0. On each channel's calibration stream (first 50 steps as history), NDT is evaluated at every setting; scanning from the strict end, the last setting before the pooled calibration alarm rate first exceeds B is kept and applied unchanged to the test streams. No labels are used.
+
+### 5b. Matched-rate comparison
+
+Each policy is calibrated at B ∈ {2, 5, 10, 20, 50}. Because realised test rates differ from requested ones, policies are compared at matched realised false-alarm rates (2 and 5 per 10k) by interpolating recall linearly in log rate along each policy's monotone operating curve, with 1,000 channel-bootstrap resamples shared by all policies (`scripts/06_operating_points.py`). This is an evaluation device, not a way to pick deployed thresholds.
 
 ## 6. Operating modes
 

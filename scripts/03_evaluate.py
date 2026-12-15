@@ -18,6 +18,7 @@ from fabad.data import channel_table
 from fabad.scoring import rolling_robust_z, static_robust_z
 from fabad import calibrate as C
 from fabad import policies as P
+from fabad import ndt_budget as NBG
 from fabad.metrics import evaluate_channel, aggregate, point_adjusted_f1
 from fabad.calibrate import pooled_fa_rate
 
@@ -55,6 +56,21 @@ def run_masks(S, chans, maskfn, key="zt"):
     return rows
 
 
+def run_ndt_budget(S, chans, prm, test_cache):
+    """Budget-calibrated NDT on the test streams; candidates are cached per (channel, z_min)."""
+    rows = []
+    c2 = dict(cfg["ndt"], z_min=prm["z_min"])
+    for ch in chans:
+        key = (ch, prm["z_min"])
+        if key not in test_cache:
+            test_cache[key] = P.ndt_candidates(S[ch]["raw_cal"], S[ch]["raw_test"], c2)
+        m = P.ndt_prune(test_cache[key], prm["prune_p"])
+        r = evaluate_channel(m, info.loc[ch, "sequences"], len(m), G, short_len)
+        r["chan_id"] = ch
+        rows.append(r)
+    return rows
+
+
 def record(store, base, rows, extra=None):
     d = dict(base); d.update(aggregate(rows))
     if extra: d.update(extra)
@@ -68,6 +84,7 @@ for f in files:
     print("evaluating", det, seed, flush=True)
     S = load_scores(f)
     params_A = {}
+    test_cache = {}
     # ---------------- Mode A: in-mission label-free budgets
     for m, chans in missions.items():
         zc = [S[c]["zc"] for c in chans]
@@ -79,9 +96,20 @@ for f in files:
                 cal_fa = pooled_fa_rate(zc, lambda z: C.apply(name, prm, z), G)
                 record(main, dict(detector=det, seed=seed, mission=m, mode="A_inmission", policy=name,
                                   budget=B), rows, dict(cal_fa_per_10k=cal_fa, params=json.dumps(prm)))
-                if B == B0:
-                    for r in rows:
-                        perchan.append(dict(detector=det, seed=seed, mission=m, policy=name, **{k: v for k, v in r.items() if k != "delays"}))
+                for r in rows:
+                    perchan.append(dict(detector=det, seed=seed, mission=m, policy=name, budget=B, **{k: v for k, v in r.items() if k != "delays"}))
+        # ---------------- budget-calibrated NDT (proposed): Hundman's NDT with label-free strictness
+        rc = [S[c]["raw_cal"] for c in chans]
+        cal_cache = {}
+        for B in BUDGETS:
+            prm = NBG.calibrate(rc, B, G, cfg["ndt"], warmup=NB["skip_cal_warmup"], cache=cal_cache)
+            params_A[(m, B, "ndt_budget")] = prm
+            rows = run_ndt_budget(S, chans, prm, test_cache)
+            cal_fa = NBG.calibration_rate(rc, prm, G, cfg["ndt"], warmup=NB["skip_cal_warmup"])
+            record(main, dict(detector=det, seed=seed, mission=m, mode="A_inmission", policy="ndt_budget",
+                              budget=B), rows, dict(cal_fa_per_10k=cal_fa, params=json.dumps(prm)))
+            for r in rows:
+                perchan.append(dict(detector=det, seed=seed, mission=m, policy="ndt_budget", budget=B, **{k: v for k, v in r.items() if k != "delays"}))
         # ---------------- ablations at the primary budget
         for k, n in cfg["ablations"]["kofn_variants"]:
             prm = C.calibrate("kofn", zc, B0, G, k, n)
@@ -128,6 +156,14 @@ for f in files:
             record(cross, dict(detector=det, seed=seed, source=tgt, target=tgt, mode="A_target_calibrated",
                                policy=name, budget=B0), run_masks(S, tch, lambda z: C.apply(name, prm_t, z)),
                    dict(params=json.dumps(prm_t)))
+        prm = params_A[(src, B0, "ndt_budget")]
+        record(cross, dict(detector=det, seed=seed, source=src, target=tgt, mode="B_transfer_labelfree",
+                           policy="ndt_budget", budget=B0), run_ndt_budget(S, tch, prm, test_cache),
+               dict(params=json.dumps(prm)))
+        prm_t = params_A[(tgt, B0, "ndt_budget")]
+        record(cross, dict(detector=det, seed=seed, source=tgt, target=tgt, mode="A_target_calibrated",
+                           policy="ndt_budget", budget=B0), run_ndt_budget(S, tch, prm_t, test_cache),
+               dict(params=json.dumps(prm_t)))
         # label-tuned on source test labels
         grid = C.tau_grid([S[c]["zc"] for c in sch])
         coarse = grid[np.linspace(0, len(grid) - 1, 40).astype(int)]
@@ -159,7 +195,7 @@ for f in files:
             cands = saved
 
 for name, store in [("main_inmission", main), ("ablations", abl), ("crossmission", cross),
-                    ("ndt", ndt_rows), ("sanity_pointadjust", sanity), ("perchannel_primary", perchan)]:
+                    ("ndt", ndt_rows), ("sanity_pointadjust", sanity), ("perchannel", perchan)]:
     pd.DataFrame(store).to_csv(os.path.join(tabdir, f"{name}.csv"), index=False)
 json.dump(dict(short_len=short_len), open(os.path.join(tabdir, "eval_meta.json"), "w"))
 print("short_len", short_len, "done")

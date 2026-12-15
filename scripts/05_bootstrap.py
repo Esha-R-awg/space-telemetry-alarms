@@ -7,7 +7,8 @@ from common import args_and_cfg
 
 a, cfg = args_and_cfg()
 tab = os.path.join(a.out, "tables")
-pc = pd.read_csv(os.path.join(tab, "perchannel_primary.csv"))
+pc = pd.read_csv(os.path.join(tab, "perchannel.csv"))
+pc = pc[pc.budget == cfg["primary_budget"]]
 rng = np.random.default_rng(cfg["bootstrap"]["seed"])
 NBOOT = cfg["bootstrap"]["n"]
 

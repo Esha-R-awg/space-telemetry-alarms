@@ -13,11 +13,12 @@ from fabad.detectors import DETECTORS
 a, cfg = args_and_cfg()
 labels = load_labels(a.data)
 chans = labels.chan_id.tolist() if a.channels is None else a.channels.split(",")
-dets = list(cfg["detectors"]) if a.detectors is None else a.detectors.split(",")
+# lstm_full (Hundman-size LSTM) is slow on CPU and runs only when asked: --detectors lstm_full
+dets = cfg.get("default_detectors", list(cfg["detectors"])) if a.detectors is None else a.detectors.split(",")
 os.makedirs(os.path.join(a.out, "scores"), exist_ok=True)
 timing = []
 for det in dets:
-    seeds = cfg["seeds"] if det in cfg["seeded_detectors"] else [0]
+    seeds = cfg.get("detector_seeds", {}).get(det, cfg["seeds"] if det in cfg["seeded_detectors"] else [0])
     for seed in seeds:
         path = os.path.join(a.out, "scores", f"{det}_s{seed}.npz")
         if os.path.exists(path) and a.channels is None:

@@ -29,12 +29,25 @@
       "patience": 3,
       "ewma_span": 5,
       "threads": 2
+    },
+    "lstm_full": {
+      "window": 250,
+      "hidden": 80,
+      "layers": 2,
+      "dropout": 0.3,
+      "lr": 0.001,
+      "batch": 64,
+      "epochs": 35,
+      "patience": 5,
+      "ewma_span": 5,
+      "threads": 2
     }
   },
   "seeded_detectors": [
-    "random",
     "iforest",
-    "lstm"
+    "lstm",
+    "lstm_full",
+    "random"
   ],
   "normalisation": {
     "window": 500,
@@ -90,5 +103,17 @@
     "n": 2000,
     "seed": 12345
   },
-  "max_alarm_len": 100
+  "max_alarm_len": 100,
+  "detector_seeds": {
+    "lstm_full": [
+      0
+    ]
+  },
+  "default_detectors": [
+    "random",
+    "value_dev",
+    "iforest",
+    "ridge_ar",
+    "lstm"
+  ]
 }

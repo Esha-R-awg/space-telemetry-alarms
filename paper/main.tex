@@ -1,0 +1,172 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Budget-Calibrated Nonparametric Dynamic Thresholding for Spacecraft Telemetry Alarms Under a Label-Free False-Alarm Budget}
+
+% Add the faculty co-author block here if applicable.
+\author{\IEEEauthorblockN{Esha R}
+\IEEEauthorblockA{School of Artificial Intelligence, Amrita Vishwa Vidyapeetham, Coimbatore, India\\
+cb.ai.u4aim24112@cb.students.amrita.edu}}
+
+\maketitle
+
+\begin{abstract}
+Operators of spacecraft can act on only a few alarms per day, yet anomaly detectors for telemetry are usually tuned and compared with test labels and scored with metrics that ignore how many false alarms they raise. We study the alarm stage under an explicit budget of false-alarm events per $10^4$ telemetry steps, set without anomaly labels from nominal training data. We propose a budget-calibrated version of the nonparametric dynamic thresholding (NDT) of Hundman et al., whose strictness is chosen on pooled nominal calibration data so that it meets a requested budget, and compare it with calibrated static, persistence and severity-gated threshold rules across four detectors on the NASA SMAP and MSL benchmarks (81 channels, 104 labelled events). The label-free calibration kept the realised test false-alarm rate within the requested budget in at least 39 of 40 detector--mission--budget settings for every policy, provided anomaly scores were normalised causally. At matched realised false-alarm rates on SMAP, budget-calibrated NDT detected 9--20 percentage points more anomaly events than a calibrated static threshold for all three trained detectors (bootstrap 95\% intervals above zero), at the cost of 17--20 steps longer median delay for the forecasters; on MSL the policies were indistinguishable. Severity-gated persistence added little within a budget. Thresholds calibrated on one mission and reused on the other stayed within budget for budget-calibrated NDT in all eight transfers.
+\end{abstract}
+
+\begin{IEEEkeywords}
+spacecraft telemetry, anomaly detection, false alarms, alarm budget, dynamic thresholding, reliability
+\end{IEEEkeywords}
+
+\section{Introduction}
+Spacecraft downlink thousands of telemetry channels, and ground operators review the alarms that automated monitoring raises. Each false alarm costs engineering time, and operations teams cite false-positive rates as a main obstacle to adopting data-driven monitoring \cite{hundman2018}. Telemetry anomaly detection is usually built as a detector that scores every time step, followed by an alarm stage that turns scores into alarms. Most published work improves the detector and reports a single F-score with a threshold chosen on the test labels or on the known number of anomalies \cite{garg2022,kim2022,sarfraz2024}. That protocol says little about how many false alarms an operator would see when no labels exist, which is the situation at deployment.
+
+This paper studies the alarm stage under an explicit, label-free false-alarm budget: an operator requests at most $B$ false-alarm events per $10^4$ steps, and every alarm policy is calibrated on nominal training data only to meet it. Within this setting we ask three questions. (i) Does a calibrated budget hold on unseen test data? (ii) Which alarm policy detects most anomaly events at a given realised false-alarm rate, and at what cost in delay? (iii) Do calibrated thresholds carry from one mission to another?
+
+Our contributions are: (1) a budget-calibrated variant of nonparametric dynamic thresholding (NDT) \cite{hundman2018} whose strictness is set without labels to meet a requested budget; (2) a controlled comparison with calibrated static, $k$-of-$n$ persistence and severity-gated rules on four detectors and two missions, scored with event-level metrics, false alarms per time and detection delay, with channel-bootstrap intervals; and (3) an open, reproducible implementation that runs on a laptop CPU.
+
+\section{Related Work}
+Hundman et al.\ \cite{hundman2018} introduced per-channel LSTM forecasting with NDT and a pruning step on the SMAP and MSL telemetry, reporting event precision and recall; they did not report a false-alarm rate per unit time or detection delay, and noted that their precision is optimistic. Evaluation practice in time-series anomaly detection has since been questioned. Point adjustment lets random scores reach high F1 on SMAP and MSL \cite{kim2022,garg2022}; simple linear baselines rival deep detectors when thresholds are tuned on test data \cite{sarfraz2024}; and Wu and Keogh argue that the NASA archives contain trivial and mislabelled exemplars \cite{wu2021}. Event- and range-aware metrics have been proposed \cite{huet2022}. Extreme-value thresholds set a target point-level false-alarm probability \cite{siffer2017}, and conformal $p$-values give finite-sample control of false discoveries \cite{bates2023}. The ESA anomaly detection benchmark (ESA-ADB) ranks methods by event-wise precision corrected for false positives and alarm timing, and reports that the best alarm post-processing was hand-tuned \cite{kotowski2024}. Closest to our setting, Heydari et al.\ studied cross-mission reuse of alert thresholds under a workload budget on ESA-ADB and found that naive reuse violates the budget \cite{heydari2026}, and Yue et al.\ proposed a calibration-free extreme-value threshold for SMAP/MSL evaluated at a matched alarm rate \cite{yue2026}. We differ in budgeting false-alarm \emph{events} per unit time, in making NDT budget-controllable, and in comparing alarm policies along their operating curves.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig1_budget_adherence.png}
+\caption{Requested versus realised false-alarm events per $10^4$ test steps for the static threshold (circles) and budget-calibrated NDT (diamonds). Thresholds are calibrated without labels on each mission's pooled calibration split. Points for Isolation Forest and LSTM average three seeds; realised zero is drawn at the ``0'' tick; the dotted line marks realised = requested.}
+\label{fig:adherence}
+\end{figure*}
+
+\section{Method}
+\subsection{Data and splits}
+We use the SMAP and MSL telemetry released by Hundman et al.\ \cite{hundman2018}. Each channel is a separate stream whose first column is the telemetry value and whose other columns are one-hot command flags. The label file lists channel P-2 twice with different spans for a single array; we keep the first entry, giving 81 channels and 104 labelled events (SMAP: 54 channels, 68 events, 435{,}826 test steps; MSL: 27 channels, 36 events, 73{,}729 test steps). Each channel's training series is split chronologically into a \emph{fit} part (first 70\%) used to train detectors and a \emph{calibration} part (last 30\%) used only for label-free calibration; test series are used only for evaluation.
+
+\subsection{Detectors}
+Four detectors produce a raw score per step: (a) \emph{value deviation}, the absolute deviation from the fit-set median; (b) an \emph{Isolation Forest} on 16-step windows of values and first differences; (c) a \emph{Ridge autoregressive} forecaster with 32 lags and current command flags; and (d) an \emph{LSTM} forecaster (two layers of 32 units, 50-step window, early stopping). Forecaster scores are the EWMA-smoothed absolute one-step residual (span 5). A uniform random score serves as a sanity check. Seeded detectors are run with three seeds.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/fig2_tradeoff.png}
+\caption{Event recall against realised false-alarm events per $10^4$ test steps for budgets 2--50, for the LSTM and Ridge forecasters. Stars: original NDT with fixed pruning $p=0.13$ (no budget control).}
+\label{fig:tradeoff}
+\end{figure*}
+
+\begin{table*}[!t]
+\centering
+\caption{Event recall at matched realised false-alarm rates (FA per $10^4$ steps). $\Delta$: budget-calibrated NDT minus static threshold, with channel-bootstrap 95\% interval (omitted where a resample's curve does not reach the rate). Bold: interval above zero.}
+\label{tab:matched}
+\small
+\begin{tabular}{@{}llcccl cccl@{}}
+\toprule
+ & & \multicolumn{4}{c}{FA = 2 per $10^4$} & \multicolumn{4}{c}{FA = 5 per $10^4$} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+Mission & Detector & Static & Severity & NDT-B & $\Delta$ [95\% CI] & Static & Severity & NDT-B & $\Delta$ [95\% CI] \\
+\midrule
+\csname @@input\endcsname tables/matched_recall.tex 
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Causal robust scores}
+For threshold policies, raw scores $s_t$ are converted to
+\begin{equation}
+z_t=\frac{s_t-\operatorname{med}(S_{t})}{\max\!\left(\operatorname{IQR}(S_{t})/1.349,\;\sigma_0\right)},
+\end{equation}
+where $S_t$ holds the previous 500 scores (calibration scores precede test scores), so no future value enters $z_t$, and $\sigma_0=0.01$ prevents constant channels from giving unbounded scores.
+
+\subsection{Alarm events and the false-alarm budget}
+Alarm points closer than 20 steps are merged into one alarm event, and an event longer than 100 steps counts as one alarm per 100 steps, as an operator would be re-notified. Without this rule an always-on alarm counts as one event per channel and appears nearly free. The budgeted quantity is the number of alarm events that overlap no labelled anomaly, per $10^4$ test steps.
+
+\subsection{Threshold policies}
+A \emph{static} policy alarms when $z_t>\tau$. A \emph{$k$-of-$n$} policy alarms when at least $k$ of the last $n$ scores exceed $\tau$ (default 3 of 5). A \emph{severity-gated} policy alarms immediately when $z_t>\tau_{hi}$ and otherwise applies 3-of-5 at $\tau_{lo}\le\tau_{hi}$. Label-free calibration pools the calibration streams of all channels of a mission, scans candidate thresholds downward from the strict end, and keeps the last value before the pooled alarm rate first exceeds $B$. For the severity-gated rule, $\tau_{hi}$ is first calibrated to $B/2$ and $\tau_{lo}$ then to $B$. A downward scan is needed because the alarm-event count is not monotone in the threshold.
+
+\subsection{Budget-calibrated NDT}
+NDT \cite{hundman2018} processes the smoothed raw errors in batches of 70 steps against a window of the previous 2100 errors. In each batch it selects a threshold $\epsilon=\mu+z\sigma$, with $z$ from $z_{\min}=2.5$ to 10, that maximises the relative drop in mean and standard deviation of the errors below it, penalised by the number of anomalous points and sequences. It then prunes: sequence peaks are sorted and sequences after the last relative drop of at least $p$ are discarded ($p=0.13$ in \cite{hundman2018}). NDT adapts to each channel's error scale, but it has no direct control of the alarm rate.
+
+We make NDT budget-controllable with a single ordered ladder of settings from strict to loose: $p$ from 0.95 down to 0 at the default $z$ range, followed by $z_{\min}\in\{2.0,1.5,1.0\}$ with $p=0$. On each channel's calibration stream (first 50 steps used as history), NDT is run for every setting; scanning the ladder from the strict end, we keep the last setting before the pooled calibration rate of alarm events first exceeds $B$. The chosen $(z_{\min},p)$ is then applied unchanged to the test streams. Calibration uses no anomaly labels. Because the threshold search is independent of $p$, candidates are computed once per $z_{\min}$ and pruning is re-applied cheaply.
+
+\section{Experimental Setup}
+\textbf{Metrics.} Event recall is the share of labelled events with at least one alarm point inside them; event precision is the share of alarm events overlapping a label; we also report false alarms per $10^4$ steps, median detection delay (steps from event start to first alarm inside it), and recall of short events (no longer than the 33rd percentile of event length, 101 steps). Point adjustment is used only for a sanity check.
+
+\textbf{Operating curves.} Each policy is calibrated at budgets $B\in\{2,5,10,20,50\}$ per $10^4$ steps. Because realised test rates differ from the requested ones, policies are compared at matched \emph{realised} false-alarm rates of 2 and 5 per $10^4$ steps, by interpolating recall linearly in $\log$ false-alarm rate along each policy's monotone operating curve. This places policies on a common axis for evaluation; it does not choose deployed thresholds. Uncertainty comes from 1000 bootstrap resamples of channels within a mission, shared by all policies, with seeded detectors averaged over seeds.
+
+\textbf{Cross-mission transfer.} Thresholds or NDT settings calibrated on one mission's nominal data at $B=10$ are reused unchanged on the other mission. As a reference, a policy is also chosen to maximise event $F_{0.5}$ on the source mission's test labels and reused on the target.
+
+All runs used a two-core CPU; fitting and scoring the LSTM took 2.7\,s per channel on average.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/fig3_crossmission.png}
+\caption{Cross-mission reuse at a budget of 10 false alarms per $10^4$ steps. Circles: budget-calibrated NDT calibrated on the target's own nominal data; squares: its settings reused from the other mission; diamonds: policy chosen on the source mission's test labels; triangles: policy tuned on the target's labels (upper reference, not deployable). Dashed line: the budget.}
+\label{fig:transfer}
+\end{figure*}
+
+\section{Results}
+\subsection{Calibrated budgets hold on test data}
+Fig.~\ref{fig:adherence} compares requested and realised false-alarm rates. Across four detectors, two missions and five budgets, the realised test rate exceeded the requested budget in one of 40 settings for the static, severity-gated and budget-calibrated NDT policies, and in none for 3-of-5 persistence (Table~\ref{tab:adherence}). Calibration was conservative: the median ratio of realised to requested rate was 0.51 for the static threshold and 0.23 for budget-calibrated NDT. Causal normalisation was essential. With fixed normalisation from the calibration split, the same calibration gave 12.3--13.3 false alarms per $10^4$ steps on SMAP and 22.1--22.6 on MSL at a requested 10. Calibration also fails visibly for degenerate scores: bounded random scores overshot the budget, and raw value deviation on SMAP could not meet budgets of 10 or less under threshold policies because nominal mode switches in the calibration data used them up.
+
+
+\begin{table}[t]
+\centering
+\caption{Budget adherence across 4 detectors $\times$ 2 missions $\times$ 5 budgets, and cross-mission reuse at $B=10$ (4 detectors $\times$ 2 directions). $^{a}$Median of realised/requested false-alarm rate. FA: per $10^4$ steps.}
+\label{tab:adherence}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{In-mission} & \multicolumn{2}{c}{Transferred} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Policy & Over $B$ & Ratio$^{a}$ & Over 10 & Max FA \\
+\midrule
+\csname @@input\endcsname tables/adherence.tex 
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Recall at matched false-alarm rates}
+Fig.~\ref{fig:tradeoff} shows recall against realised false-alarm rate, and Table~\ref{tab:matched} gives recall at 2 and 5 false alarms per $10^4$ steps. On SMAP, budget-calibrated NDT dominated the threshold policies for all three trained detectors. At 2 false alarms per $10^4$ steps it raised recall from 0.55 to 0.74 for the LSTM, from 0.51 to 0.69 for the Ridge forecaster and from 0.22 to 0.37 for the Isolation Forest, with bootstrap intervals on the difference above zero in every case. Its curve passes through the operating point of the original NDT with $p=0.13$ (LSTM: recall 0.75 at 2.30 false alarms per $10^4$ steps), so calibration retains NDT's detection power while adding control of the alarm rate. On MSL the three policies were statistically indistinguishable. For value deviation on SMAP, NDT was not better than the threshold (difference $-0.08$, interval including zero).
+
+
+
+\subsection{Cost: delay and short events}
+The gain on SMAP came with later alarms. At 2 false alarms per $10^4$ steps the median detection delay was 43.9 steps for budget-calibrated NDT against 27.3 for the static threshold with the LSTM, and 43.8 against 24.2 with the Ridge forecaster. Recall of short events did not suffer on SMAP (LSTM 0.83 against 0.75; Ridge 0.80 against 0.75) but was lower on MSL (LSTM 0.39 against 0.43; Ridge 0.29 against 0.47).
+
+\subsection{Persistence and severity gating within a budget}
+Within the same budget, the severity-gated 3-of-5 rule behaved almost exactly like plain 3-of-5 persistence and rarely beat the static threshold: the only matched-rate gain whose interval excluded zero was the LSTM on SMAP at 5 false alarms per $10^4$ steps ($+0.04$, 95\% CI $+0.004$ to $+0.099$). At $B=10$, where its recall rose, it spent more of the budget rather than using it better. Longer confirmation (5-of-10) and different shares of the budget for the immediate-alarm threshold changed little.
+
+\subsection{Cross-mission transfer}
+Fig.~\ref{fig:transfer} reports the reuse of calibrated settings across missions. Budget-calibrated NDT stayed within the budget of 10 in all eight transfers, with a highest realised rate of 5.6 per $10^4$ steps; reused static thresholds exceeded it once (16.2, value deviation from MSL to SMAP) and doubled the LSTM's false alarms from MSL to SMAP (3.1 to 6.8). Reused NDT settings were not always as sensitive as target-calibrated ones: for the LSTM, recall on MSL was 0.28 with settings from SMAP against 0.42 with MSL's own calibration. Choosing the policy on the source mission's test labels selected strict, precision-first settings and gave the lowest recall on the target (LSTM: 0.25 on MSL and 0.40 on SMAP), so label tuning on one mission did not substitute for label-free calibration on the other.
+
+
+\subsection{Sanity check}
+A random detector at the static threshold for $B=10$ reached a point-adjusted F1 of 0.81 on SMAP but an event F1 of 0.21, confirming that point adjustment would have obscured the comparisons above \cite{kim2022}.
+
+\section{Discussion and Limitations}
+The results suggest that, once alarms are budgeted, the choice of alarm stage matters at least as much as the detector: the same LSTM moved from 0.55 to 0.74 recall at a fixed false-alarm rate on SMAP by changing only the alarm stage, while refinements of a fixed threshold changed little. NDT's per-batch, scale-free threshold appears to adapt to channel-specific error behaviour that a pooled $z$-threshold cannot. The benefit did not appear on MSL, whose 36 events across 27 channels give wide intervals, and it costs roughly 17--20 steps of extra median delay.
+
+Several limitations bound these claims. First, SMAP and MSL have known flaws, including trivial and possibly mislabelled exemplars \cite{wu2021}; confirmation on ESA-ADB \cite{kotowski2024} is the most important next step and was not possible in this study because its data host was not reachable from our computing environment. Second, the released data were scaled with test-set extrema by the dataset authors, which leaks range information into every method. Third, our LSTM is smaller than Hundman et al.'s (two layers of 80 units, 250-step window) to fit a CPU budget. Fourth, calibration is conservative, so policies spend less than the requested budget; a calibration that tracks the budget more tightly would raise recall for all policies. Finally, the two closest studies \cite{heydari2026,yue2026} were available to us only as abstracts.
+
+\section{Conclusion}
+A false-alarm budget set without labels on nominal training data held on test data for every alarm policy we studied, provided scores were normalised causally. Making Hundman et al.'s NDT budget-controllable gave the best recall per false alarm on SMAP for all three trained detectors and transferred across missions without exceeding the budget, while persistence and severity-gated thresholds added little. Code, configurations and results are available at \url{https://github.com/Esha-R-awg/space-telemetry-alarms}.
+
+\begin{thebibliography}{99}
+\bibitem{hundman2018} K. Hundman, V. Constantinou, C. Laporte, I. Colwell, and T. S\"oderstr\"om, ``Detecting spacecraft anomalies using LSTMs and nonparametric dynamic thresholding,'' in \emph{Proc. 24th ACM SIGKDD Int. Conf. Knowledge Discovery \& Data Mining}, 2018, pp. 387--395, doi: 10.1145/3219819.3219845.
+\bibitem{garg2022} A. Garg, W. Zhang, J. Samaran, R. Savitha, and C.-S. Foo, ``An evaluation of anomaly detection and diagnosis in multivariate time series,'' \emph{IEEE Trans. Neural Netw. Learn. Syst.}, vol. 33, no. 6, pp. 2508--2517, 2022, doi: 10.1109/TNNLS.2021.3105827.
+\bibitem{kim2022} S. Kim, K. Choi, H.-S. Choi, B. Lee, and S. Yoon, ``Towards a rigorous evaluation of time-series anomaly detection,'' in \emph{Proc. AAAI Conf. Artificial Intelligence}, vol. 36, no. 7, 2022, pp. 7194--7201, doi: 10.1609/aaai.v36i7.20680.
+\bibitem{sarfraz2024} M. S. Sarfraz, M.-Y. Chen, L. Layer, K. Peng, and M. Koulakis, ``Position: Quo vadis, unsupervised time series anomaly detection?'' in \emph{Proc. 41st Int. Conf. Machine Learning (ICML)}, 2024; arXiv:2405.02678.
+\bibitem{wu2021} R. Wu and E. J. Keogh, ``Current time series anomaly detection benchmarks are flawed and are creating the illusion of progress,'' \emph{IEEE Trans. Knowl. Data Eng.}, 2021, doi: 10.1109/TKDE.2021.3112126.
+\bibitem{huet2022} A. Huet, J. M. Navarro, and D. Rossi, ``Local evaluation of time series anomaly detection algorithms,'' in \emph{Proc. 28th ACM SIGKDD Conf. Knowledge Discovery \& Data Mining}, 2022, pp. 635--645, doi: 10.1145/3534678.3539339.
+\bibitem{siffer2017} A. Siffer, P.-A. Fouque, A. Termier, and C. Largou\"et, ``Anomaly detection in streams with extreme value theory,'' in \emph{Proc. 23rd ACM SIGKDD Int. Conf. Knowledge Discovery \& Data Mining}, 2017, pp. 1067--1075, doi: 10.1145/3097983.3098144.
+\bibitem{bates2023} S. Bates, E. Cand\`es, L. Lei, Y. Romano, and M. Sesia, ``Testing for outliers with conformal p-values,'' \emph{Ann. Statist.}, vol. 51, no. 1, pp. 149--178, 2023, doi: 10.1214/22-AOS2244.
+\bibitem{kotowski2024} K. Kotowski \emph{et al.}, ``European Space Agency benchmark for anomaly detection in satellite telemetry,'' arXiv:2406.17826, 2024; published as ``European Space Agency dataset and benchmark for real-world anomaly detection in spacecraft time series,'' \emph{J. Data-centric Mach. Learn. Res.}, 2026.
+\bibitem{heydari2026} V. Heydari, P. Mostafavi, and K. Nyarko, ``Workload-constrained cross-mission deployment of spacecraft telemetry anomaly alerting: Policy-layer feasibility diagnostics and limits,'' \emph{IEEE Access}, vol. 14, pp. 113378--113402, 2026, doi: 10.1109/ACCESS.2026.3714708.
+\bibitem{yue2026} J. Yue, J. Wang, and J. Zhou, ``A greedy worst-case framework for online, interpretable anomaly detection in spacecraft telemetry,'' in \emph{Proc. Int. Conf. Mechatronics and Electronic Technology (MeETech)}, SPIE, 2026, doi: 10.1117/12.3124298.
+\end{thebibliography}
+
+\end{document}

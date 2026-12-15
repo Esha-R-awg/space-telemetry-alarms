@@ -30,19 +30,21 @@ def runs(mask):
 
 
 # ---------------------------------------------------------------- Hundman et al. (2018) NDT
-def ndt(errors_hist, errors_test, cfg):
-    """Nonparametric dynamic thresholding with pruning, re-implemented from Hundman et al. (2018).
+def ndt_candidates(errors_hist, errors_test, cfg, z_min=None):
+    """Threshold search of nonparametric dynamic thresholding (Hundman et al., 2018), without pruning.
 
     errors_hist: smoothed errors preceding the test stream (calibration) used as initial history.
     The test stream is processed in consecutive batches; each batch is judged against a window of the
-    previous `window` smoothed errors plus the batch (causal). Returns a boolean alarm mask for test.
+    previous `window` smoothed errors plus the batch (causal). Returns, per batch, the anomalous
+    sequences and their peak errors, so that pruning (the only step that depends on p) can be
+    re-applied cheaply for many values of p.
     """
-    zs = np.arange(cfg["z_min"], cfg["z_max"] + 1e-9, cfg["z_step"])
-    p = cfg["prune_p"]
+    z_lo = cfg["z_min"] if z_min is None else z_min
+    zs = np.arange(z_lo, cfg["z_max"] + 1e-9, cfg["z_step"])
     W, B = cfg["window"], cfg["batch"]
     allerr = np.concatenate([errors_hist, errors_test]).astype(np.float64)
     off = len(errors_hist)
-    alarm = np.zeros(len(errors_test), dtype=bool)
+    out = []
     for b0 in range(0, len(errors_test), B):
         b1 = min(b0 + B, len(errors_test))
         lo = max(0, off + b1 - W)
@@ -70,19 +72,34 @@ def ndt(errors_hist, errors_test, cfg):
         if not seqs:
             continue
         maxes = np.array([e[s:t + 1].max() for s, t in seqs])
-        order = np.argsort(-maxes)
         nominal_max = e[~above].max() if (~above).any() else 0.0
+        # sequences mapped to test indices, clipped to the current batch
+        spans = []
+        for s, t in seqs:
+            gs, gt = max(lo + s - off, b0), min(lo + t - off, b1 - 1)
+            spans.append((gs, gt))
+        out.append((maxes, nominal_max, spans))
+    return out, len(errors_test)
+
+
+def ndt_prune(cands, p):
+    """Apply Hundman's pruning with minimum percent decrease p to precomputed candidates."""
+    batches, n = cands
+    alarm = np.zeros(n, dtype=bool)
+    for maxes, nominal_max, spans in batches:
+        order = np.argsort(-maxes)
         m = np.concatenate([maxes[order], [nominal_max]])
         keep_upto = -1
         for i in range(len(m) - 1):
             if m[i] > 0 and (m[i] - m[i + 1]) / m[i] >= p:
                 keep_upto = i
-        keep = set(order[: keep_upto + 1].tolist())
-        for j, (s, t) in enumerate(seqs):
-            if j in keep:
-                gs, gt = lo + s - off, lo + t - off
-                gs, gt = max(gs, b0 - 0), gt  # only flag inside the current batch or later
-                gs = max(gs, b0)
-                if gt >= gs:
-                    alarm[gs: min(gt, b1 - 1) + 1] = True
+        for j in order[: keep_upto + 1]:
+            gs, gt = spans[j]
+            if gt >= gs:
+                alarm[gs: gt + 1] = True
     return alarm
+
+
+def ndt(errors_hist, errors_test, cfg):
+    """Nonparametric dynamic thresholding with pruning (p = cfg['prune_p'])."""
+    return ndt_prune(ndt_candidates(errors_hist, errors_test, cfg), cfg["prune_p"])

@@ -158,4 +158,5 @@ def lstm(fit, cal, test, cfg, seed):
 
 
 DETECTORS = {"random": random_score, "value_dev": value_dev, "iforest": iforest,
-             "ridge_ar": ridge_ar, "lstm": lstm}
+             "ridge_ar": ridge_ar, "lstm": lstm,
+             "lstm_full": lstm}  # same model at Hundman et al.'s size (2x80 units, 250-step window)

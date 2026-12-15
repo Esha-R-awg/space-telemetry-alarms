@@ -3,13 +3,13 @@
 # 1. Each detector's per-step scores were turned into robust z-scores using only past values.
 # 2. For each requested false-alarm budget, thresholds were chosen on the mission's pooled nominal calibration split (no labels).
 # 3. The realised false-alarm events per 10k test steps were then counted against the expert labels.
-# 4. Points are means over seeds for seeded detectors (iForest, LSTM); dashed line: realised = requested; realised 0 is drawn at the "0" tick (0.3).
+# 4. Static threshold vs budget-calibrated NDT (proposed); points are means over seeds for iForest and LSTM; dotted line: realised = requested; realised 0 is drawn at the "0" tick (0.3).
 # Methods: fig2_tradeoff.png
 # 1. Same calibration as fig1, across budgets 2-50 false alarms per 10k steps.
 # 2. Event recall = share of labelled anomaly events with at least one alarm inside them.
-# 3. Stars: Hundman-style nonparametric dynamic thresholding with pruning (no budget).
+# 3. Budget-calibrated NDT (proposed) tunes NDT strictness on nominal data to each budget; stars: original NDT with fixed pruning p = 0.13 (no budget).
 # Methods: fig3_crossmission.png
-# 1. Target-calibrated: budget 10/10k calibrated on the target mission's own nominal data.
+# 1. Budget-calibrated NDT and static threshold; target-calibrated: budget 10/10k calibrated on the target mission's own nominal data.
 # 2. Transferred, label-free: thresholds calibrated on the other mission's nominal data, reused unchanged.
 # 3. Transferred, label-tuned: policy maximising event F0.5 on the other mission's test labels, reused unchanged.
 # 4. Oracle: policy tuned on the target's own labels (upper bound, not deployable).
@@ -32,8 +32,8 @@ plt.rcParams.update({"font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9, "
                      "savefig.bbox": "tight", "axes.titlelocation": "left"})
 DET = {"value_dev": ("Value deviation", "#7f7f7f"), "iforest": ("Isolation Forest", "#1b9e77"),
        "ridge_ar": ("Ridge AR forecaster", "#d95f02"), "lstm": ("LSTM forecaster", "#4b3a9c")}
-POL = {"static": ("Static threshold", "o", "-"), "kofn": ("3-of-5 persistence", "s", ":"),
-       "severity": ("Severity-gated (proposed)", "^", "--")}
+POL = {"static": ("Static threshold", "o", "-"), "severity": ("Severity-gated 3-of-5", "^", ":"),
+       "ndt_budget": ("Budget-calibrated NDT (proposed)", "D", "--")}
 main = pd.read_csv(os.path.join(tab, "main_inmission.csv"))
 ndt = pd.read_csv(os.path.join(tab, "ndt.csv"))
 cross = pd.read_csv(os.path.join(tab, "crossmission.csv"))
@@ -46,10 +46,10 @@ for ax, mis in zip(axs, ["SMAP", "MSL"]):
     B = np.array(cfg["budgets_per_10k"], float)
     ax.plot(B, B, ls=(0, (1, 2)), c="#6B6B6B", lw=1.2, zorder=0, label="realised = requested")
     for d, (lab, col) in DET.items():
-        for p in ["static", "severity"]:
+        for p in ["static", "ndt_budget"]:
             g = mm[(mm.detector == d) & (mm.mission == mis) & (mm.policy == p)].sort_values("budget")
             ax.plot(g.budget, g.fa_per_10k.clip(lower=0.3), marker=POL[p][1], ls=POL[p][2], color=col, lw=1, ms=4,
-                    label=f"{lab}, {POL[p][0].split(' (')[0].lower()}")
+                    label=f"{lab}, {POL[p][0].split(' (')[0][0].lower() + POL[p][0].split(' (')[0][1:]}")
     ax.set_xscale("log"); ax.set_yscale("log")
     ax.set_xticks(B); ax.set_xticklabels([f"{int(b)}" for b in B])
     ax.xaxis.set_minor_formatter(NullFormatter())
@@ -85,10 +85,10 @@ fig.legend(h, l, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.33), fontsi
 fig.savefig(os.path.join(figdir, "fig2_tradeoff.png")); plt.close(fig)
 
 # ---- Fig 3: cross-mission
-modes = [("A_target_calibrated", "Target-calibrated (label-free)"), ("B_transfer_labelfree", "Transferred, label-free"),
+modes = [("A_target_calibrated", "Budget-calibrated NDT, target-calibrated"), ("B_transfer_labelfree", "Budget-calibrated NDT, transferred"),
          ("C_transfer_labeltuned_any", "Transferred, label-tuned"), ("Oracle_target_labeltuned_any", "Oracle (target labels)")]
 cm = cross.copy()
-cm = cm[(cm.policy.isin(["severity", "static", "kofn"])) | cm["mode"].str.startswith(("C_", "Oracle"))]
+cm = cm[(cm.policy.isin(["ndt_budget"])) | cm["mode"].str.startswith(("C_", "Oracle"))]
 fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.0))
 for ax, metric, xl in zip(axs, ["fa_per_10k", "recall"], ["False alarms per 10k target steps", "Event recall on target"]):
     yt, yl = [], []
@@ -99,7 +99,7 @@ for ax, metric, xl in zip(axs, ["fa_per_10k", "recall"], ["False alarms per 10k 
             for j, (mode, ml) in enumerate(modes):
                 g = cm[(cm.target == tgt) & (cm.detector == d) & (cm["mode"] == mode)]
                 if mode.startswith(("A_", "B_")):
-                    g = g[g.policy == "severity"]
+                    g = g[g.policy == "ndt_budget"]
                 v = g[metric].mean()
                 ax.plot(v, y - j * 0.18, marker="osDv"[j], color=col, ms=4, ls="none",
                         label=ml if (tgt == "MSL" and d == "lstm") else None)
